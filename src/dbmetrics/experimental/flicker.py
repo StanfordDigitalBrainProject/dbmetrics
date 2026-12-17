@@ -89,7 +89,9 @@ def _window_summary(events, duration, max_area):
     left = maximum = 0
     intervals = []
     for right, end in enumerate(times):
-        while times[left] <= end - 1:
+        # Half-open (end-1, end]; the tolerance, far below ffprobe's microsecond
+        # timestamps, keeps float rounding from admitting exactly one-second gaps.
+        while end - times[left] >= 1 - 1e-9:
             left += 1
         maximum = max(maximum, right - left + 1)
         if right - left + 1 > 3:

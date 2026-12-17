@@ -92,6 +92,19 @@ class FlashTests(unittest.TestCase):
         exact = self.analyze([0, 255] * 4 + [0], [0, .05, .1, .2, .4, .5, .7, 1, 1.1], 1.2)
         self.assertEqual(exact['summary']['max_flashes_in_one_second'], 3)
 
+    def test_regular_rates_at_60fps_microsecond_timestamps(self):
+        # ffprobe reports microsecond times (e.g. 0.666667, 1.666667). A regular 3 Hz
+        # flash has exactly three flashes in any half-open one-second window, which
+        # WCAG 2.0 allows; 5 Hz has exactly five. Float rounding must not add one.
+        for half_period, rate in ((10, 3), (6, 5)):
+            with self.subTest(rate=rate):
+                levels = [255 * ((index // half_period) % 2) for index in range(360)]
+                times = np.round(np.arange(360) / 60, 6)
+                result = self.analyze(levels, times, 6.0)
+                self.assertEqual(result['general']['max_flashes_in_one_second'], rate)
+                if rate == 3:
+                    self.assertEqual(result['general']['fraction_above_threshold'], 0)
+
     def test_bad_timeline_and_parameters(self):
         for times in ([0, 0, 1], [0, float('nan'), 1], [0, 2, 1]):
             with self.assertRaises(ValueError):
