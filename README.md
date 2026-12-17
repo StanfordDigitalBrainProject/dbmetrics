@@ -45,7 +45,8 @@ See `VALIDATION.md` for evaluation requirements.
 See `TEXT.md` for dependencies and usage. Neither runtime downloads weights.
 
 `dbmetrics.experimental` contains half-video similarity, continuity diagnostics
-and affect-rating CSV helpers. These are not automatically included in CPU results.
+and affect-rating CSV helpers, plus [flash screening](FLICKER.md) with separate
+general/red flash evidence. These are not automatically included in CPU results.
 Website, review UI and cluster scheduling code remain outside this package.
 
 Existing worker commands delegate through compatibility wrappers; see `INTEGRATION.md`.
