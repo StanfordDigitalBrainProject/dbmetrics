@@ -48,31 +48,39 @@ def _linear(frame):
 
 
 class _Pairs:
-    """Per-pixel extrema with hysteresis; each transition is used at most once."""
+    """Per-pixel extrema with hysteresis; each transition is used at most once.
 
-    def __init__(self, values, red=False):
+    ``ok`` marks frames whose value satisfies the endpoint condition. A transition
+    becomes valid once its start or running extremum is ok, and stays valid.
+    """
+
+    def __init__(self, values, ok, red=False):
         self.pivot = values.copy()
+        self.pivot_ok = ok.copy()
+        self.start_ok = np.zeros(values.shape, dtype=bool)
+        self.valid = np.zeros(values.shape, dtype=bool)
         self.direction = np.zeros(values.shape, dtype=np.int8)
         self.pending = np.zeros(values.shape, dtype=bool)
-        self.saturated = np.zeros(values.shape, dtype=bool)
         self.red = red
 
-    def update(self, values, saturated=None):
+    def update(self, values, ok):
         delta = values - self.pivot
         sign = np.sign(delta).astype(np.int8)
         excursion = np.abs(delta)
         magnitude = excursion > 20 / 320 if self.red else excursion >= .1
         reversal = (sign != 0) & (sign != self.direction) & magnitude
-        valid = ((saturated | self.saturated) if self.red else
-                 np.minimum(values, self.pivot) < .8)
-        completed = reversal & valid & self.pending
-        self.pending = np.where(reversal, valid & ~self.pending, self.pending)
         continuing = (sign == self.direction) & (sign != 0)
         move = reversal | continuing
+        self.pending &= ~(reversal & ~self.valid)
+        self.start_ok = np.where(reversal, self.pivot_ok, self.start_ok)
+        self.valid &= ~reversal
         self.pivot = np.where(move, values, self.pivot)
+        self.pivot_ok = np.where(move, ok, self.pivot_ok)
         self.direction = np.where(reversal, sign, self.direction)
-        if self.red:
-            self.saturated = np.where(move, saturated, self.saturated)
+        newly = move & ~self.valid & (self.start_ok | self.pivot_ok)
+        completed = newly & self.pending
+        self.pending ^= newly
+        self.valid |= newly
         return completed
 
 
@@ -119,10 +127,10 @@ def analyze_frames(frames, timestamps, duration, config=None):
         saturated = rgb[..., 0] >= .8 * rgb.sum(axis=-1)
         saturated &= rgb.sum(axis=-1) > 0
         if not index:
-            states = {'general': _Pairs(luminance), 'red': _Pairs(red, red=True)}
-            states['red'].saturated = saturated.copy()
+            states = {'general': _Pairs(luminance, luminance < .8),
+                      'red': _Pairs(red, saturated, red=True)}
             continue
-        masks = {'general': states['general'].update(luminance),
+        masks = {'general': states['general'].update(luminance, luminance < .8),
                  'red': states['red'].update(red, saturated)}
         masks['summary'] = masks['general'] | masks['red']
         row = {'frame_index': index, 'timestamp_seconds': float(times[index])}

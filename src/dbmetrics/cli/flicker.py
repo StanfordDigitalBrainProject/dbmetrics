@@ -4,7 +4,7 @@ import argparse
 import json
 from pathlib import Path
 
-from dbmetrics.experimental.flicker import Config, measure
+from dbmetrics.experimental.flicker import measure
 
 
 def main(argv=None):
@@ -13,13 +13,11 @@ def main(argv=None):
     parser.add_argument('--output', required=True, type=Path)
     parser.add_argument('--ffmpeg', default='ffmpeg')
     parser.add_argument('--ffprobe', default='ffprobe')
-    parser.add_argument('--area-fraction', default=.25, type=float)
     args = parser.parse_args(argv)
-    config = Config(area_fraction=args.area_fraction)
     failures = 0
     with args.output.open('x') as output:
         for path in args.clips:
-            report = measure(path, config, ffmpeg=args.ffmpeg, ffprobe=args.ffprobe)
+            report = measure(path, ffmpeg=args.ffmpeg, ffprobe=args.ffprobe)
             output.write(json.dumps(report, allow_nan=False) + '\n')
             output.flush()
             failures += report['status'] != 'ok'

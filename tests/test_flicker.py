@@ -36,6 +36,27 @@ class FlashTests(unittest.TestCase):
         result = self.analyze(([0, 64, 128, 192, 255, 192, 128, 64] * 4) + [0])
         self.assertEqual(result['general']['flash_events'], 4)
 
+    def test_flash_decaying_over_one_frame_counts_at_full_transition(self):
+        # WCAG general flash: 1.0 -> .871 -> 0 is one falling transition whose darker
+        # endpoint (0) is below .80, so each cycle completes a pair on the black frame.
+        levels = [0, 255, 240, 0] * 4
+        result = self.analyze(levels, np.arange(16) / 60, 16 / 60)
+        self.assertEqual(result['general']['flash_events'], 4)
+        self.assertEqual([event['frame_index'] for event in result['events']['general']],
+                         [3, 7, 11, 15])
+        self.assertEqual(result['general']['max_flashes_in_one_second'], 4)
+
+    def test_red_rise_through_unsaturated_color_counts(self):
+        # (120, 80, 0) has S > 20/320 but R/(R+G+B) < .80; the rise only becomes a
+        # valid red transition when it reaches saturated red (255, 0, 0).
+        frames = np.zeros((16, 8, 8, 3), dtype=np.uint8)
+        frames[1::4] = (120, 80, 0)
+        frames[2::4] = (255, 0, 0)
+        result = analyze_frames(frames, np.arange(16) / 60, 16 / 60, Config())
+        self.assertEqual(result['red']['flash_events'], 4)
+        self.assertEqual([event['frame_index'] for event in result['events']['red']],
+                         [3, 7, 11, 15])
+
     def test_red_can_trigger_without_general_flash(self):
         frames = np.zeros((9, 8, 8, 3), dtype=np.uint8)
         frames[1::2, :, :, 0] = 100
@@ -86,9 +107,11 @@ class FlashTests(unittest.TestCase):
 
 
 FFMPEG = os.environ.get('DBP_TEST_FFMPEG', shutil.which('ffmpeg'))
+FFPROBE = os.environ.get('DBP_TEST_FFPROBE') or (
+    FFMPEG and shutil.which(str(Path(FFMPEG).with_name('ffprobe'))))
 
 
-@unittest.skipUnless(FFMPEG, 'FFmpeg required')
+@unittest.skipUnless(FFMPEG and FFPROBE, 'Paired FFmpeg and ffprobe required')
 class VideoTests(unittest.TestCase):
     def setUp(self):
         temporary = tempfile.TemporaryDirectory()
@@ -111,7 +134,7 @@ class VideoTests(unittest.TestCase):
         for name, levels, count in [('flash', [0, 255] * 4 + [0], 4),
                                     ('static', [127] * 10, 0), ('step', [0] * 5 + [255] * 5, 0),
                                     ('short', [0, 255, 0], 1)]:
-            result = measure(self.encode(name + '.mkv', levels), ffmpeg=FFMPEG)
+            result = measure(self.encode(name + '.mkv', levels), ffmpeg=FFMPEG, ffprobe=FFPROBE)
             self.assertEqual(result['status'], 'ok', result)
             self.assertEqual(result['summary']['flash_events'], count)
             self.assertIn('ffmpeg_version', result['provenance'])
@@ -119,7 +142,7 @@ class VideoTests(unittest.TestCase):
     def test_vfr_and_missing_or_unreadable_are_unknown(self):
         path = self.encode('vfr.mkv', [0, 255] * 4 + [0],
                            'setpts=PTS+2/TB+if(gte(N\\,4)\\,1/TB\\,0)')
-        result = measure(path, ffmpeg=FFMPEG)
+        result = measure(path, ffmpeg=FFMPEG, ffprobe=FFPROBE)
         self.assertEqual(result['status'], 'ok', result)
         self.assertEqual(result['summary']['flash_events'], 4)
         self.assertLess(result['summary']['max_flashes_in_one_second'], 4)
@@ -127,13 +150,13 @@ class VideoTests(unittest.TestCase):
         bad = self.root / 'bad.mp4'
         bad.write_bytes(b'not a movie')
         for path in (bad, self.root / 'missing.mp4'):
-            result = measure(path, ffmpeg=FFMPEG)
+            result = measure(path, ffmpeg=FFMPEG, ffprobe=FFPROBE)
             self.assertEqual(result['status'], 'unknown')
             self.assertIsNone(result['summary']['flash_events'])
 
     def test_frame_limit_never_becomes_full_clip_zero(self):
         path = self.encode('limited.mkv', [0] * 10)
-        result = measure(path, Config(max_frames=4), ffmpeg=FFMPEG)
+        result = measure(path, Config(max_frames=4), ffmpeg=FFMPEG, ffprobe=FFPROBE)
         self.assertEqual(result['status'], 'unknown')
         self.assertIsNone(result['summary']['flash_events'])
 
@@ -143,7 +166,8 @@ class VideoTests(unittest.TestCase):
         path = self.encode('static.mkv', [127] * 10)
         output = self.root / 'results.jsonl'
         command = [sys.executable, '-m', 'dbmetrics.cli.flicker', str(path),
-                   str(self.root / 'missing.mp4'), '--output', str(output), '--ffmpeg', FFMPEG]
+                   str(self.root / 'missing.mp4'), '--output', str(output), '--ffmpeg', FFMPEG,
+                   '--ffprobe', FFPROBE]
         first = subprocess.run(command, capture_output=True, timeout=20)
         self.assertNotEqual(first.returncode, 0)
         original = output.read_bytes()

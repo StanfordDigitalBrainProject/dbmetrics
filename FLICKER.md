@@ -40,17 +40,25 @@ different chromaticity definition in WCAG 2.2.
    `c/12.92` for `c <= .04045`, otherwise `((c+.055)/1.055)**2.4`. The cutoff
    corrects the old .03928 value; both give identical results for RGB8 samples.
    Relative luminance is `.2126 R + .7152 G + .0722 B`.
-3. At each pixel, track extrema with hysteresis. A general transition requires
-   a luminance excursion **>= .10**, with the lower endpoint **< .80**. Track
-   same-direction extrema so gradual ramps accumulate. Pair successive valid
-   opposing transitions, greedily from clip start, without reusing a transition.
-   Hold the state through static frames. An invalid opposite transition clears
-   the pending pair. Record a pixel flash at the second transition's threshold
-   crossing frame. Incomplete cycles at clip edges are not counted.
+3. At each pixel, track extrema with hysteresis. A transition begins on the
+   frame whose excursion from the previous extremum first reaches the threshold
+   (general: luminance change **>= .10**) and extends while later frames keep
+   moving in the same direction, so gradual ramps accumulate into one running
+   extremum. A general transition is valid once the darker of its start and its
+   running extremum is **< .80**. Validity is re-evaluated on every extending
+   frame; a transition becomes valid on the first frame meeting the condition
+   and stays valid. Pair successive valid opposing transitions, greedily from
+   clip start, without reusing a transition: when a transition becomes valid
+   while an opposing valid transition is pending, record a pixel flash on that
+   frame; otherwise the transition becomes pending. A transition that ends (the
+   next reversal begins) without ever becoming valid clears the pending
+   transition. Hold the state through static frames. Incomplete cycles at clip
+   edges are not counted.
 4. Red transitions use `S = max(0, R-G-B)`. Each excursion must satisfy
-   `abs(delta S) * 320 > 20`, and at least one endpoint must satisfy
-   `R/(R+G+B) >= .80` (black is not saturated). Use the same nonoverlapping
-   opposing-transition pairing, independently from general flashes.
+   `abs(delta S) * 320 > 20`. A red transition is valid once its start or its
+   running extremum satisfies `R/(R+G+B) >= .80` (black is not saturated). Use
+   the same running validity and nonoverlapping opposing-transition pairing,
+   independently from general flashes.
 5. A frame is a flash event when completed pairs at the **same pixels** occupy
    **more than .25 of the entire resized image**. The configurable
    `area_fraction` is the denominator fraction, not a solid angle. Preserve
@@ -76,9 +84,11 @@ different chromaticity definition in WCAG 2.2.
 | `fraction_above_threshold` | Clip time fraction with more than three events in its trailing second |
 | `max_area_fraction` | Largest observed completed-pair pixel fraction, including subthreshold events |
 
-`area_fraction_used` reports the configured whole-image threshold. `events`
-contains frame indices, source-relative seconds and actual areas. `trace` contains
-completed-pair areas for each transition. A static clip yields measured zeros;
+`area_fraction_used` reports the configured whole-image threshold (the CLI always
+uses .25; Python callers may pass `Config(area_fraction=...)`). `events` contains
+frame indices, source-relative seconds and actual areas. `trace` contains one row
+per decoded frame after the first, with that frame's general, red and summary
+completed-pair area fractions. A static clip yields measured zeros;
 missing, unreadable, timing-invalid or incomplete clips yield `status=unknown`
 and null measurements. One-frame clips are unknown. Two-frame and very short
 clips use their available transitions and actual duration without an artificial
@@ -108,7 +118,8 @@ measurement.
 
 Synthetic RGB arrays and lossless encoded videos establish implementation
 behavior: static images, single steps, small/low-amplitude flashes, ramps,
-rapid general/red cycles, variable timestamps, short clips and failed inputs.
+flashes decaying over a frame, red rises through unsaturated colors, rapid
+general/red cycles, variable timestamps, short clips and failed inputs.
 They do **not** establish sensitivity or specificity for natural videos.
 
 Follow `VALIDATION.md` before integration: inspect calculations and contrasting
